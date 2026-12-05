@@ -14,6 +14,6 @@ Keys are lower-case `owner/name`. Gode downloads the file at most once a day and
 only calls the GitHub API itself for a repository missing from it.
 
 Local run: `GITHUB_TOKEN=$(gh auth token) node scripts/build.mjs` (writes `site/stars.json`).
-Tests: `node --test scripts/`.
+Tests: `node --test scripts/*.test.mjs`.
 
 Add a marketplace by appending to `MARKETPLACES` in `scripts/build.mjs`.
