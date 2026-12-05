@@ -19,7 +19,15 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot fetch this repo: it uses SHA-256 object ids and
+      # checkout inits a SHA-1 repository. The tarball API has no such limit.
+      - name: Fetch sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" > src.tgz
+          tar xzf src.tgz --strip-components=1
+          rm src.tgz
       - uses: actions/setup-node@v4
         with:
           node-version: 22
