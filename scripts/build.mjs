@@ -96,14 +96,23 @@ async function fromNpm() {
 }
 
 // One aliased GraphQL query per 100 repositories. A repository that does not
-// exist (or became private) comes back null and is left out.
+// exist (or became private) comes back null and is left out. Creation and last-push
+// times ride along in the same query (Unix seconds); they are optional, so a repository
+// with a count but no parsable date still gets its stars.
+export function toUnix(iso) {
+  const t = Date.parse(iso);
+  return Number.isFinite(t) && t > 0 ? Math.floor(t / 1000) : 0;
+}
+
 async function fetchStars(slugs, token) {
   const stars = {};
+  const created = {};
+  const pushed = {};
   for (let i = 0; i < slugs.length; i += BATCH) {
     const chunk = slugs.slice(i, i + BATCH);
     const q = chunk.map((s, j) => {
       const [owner, name] = s.split('/');
-      return `r${j}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { stargazerCount }`;
+      return `r${j}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { stargazerCount createdAt pushedAt }`;
     });
     const res = await fetch('https://api.github.com/graphql', {
       method: 'POST',
@@ -117,10 +126,16 @@ async function fetchStars(slugs, token) {
     if (fatal.length) throw new Error(`GraphQL: ${fatal.map((e) => e.message).join('; ')}`);
     chunk.forEach((s, j) => {
       const n = body.data?.[`r${j}`]?.stargazerCount;
-      if (Number.isInteger(n) && n >= 0) stars[s.toLowerCase()] = n;
+      if (!Number.isInteger(n) || n < 0) return;
+      const key = s.toLowerCase();
+      stars[key] = n;
+      const c = toUnix(body.data[`r${j}`].createdAt);
+      const p = toUnix(body.data[`r${j}`].pushedAt);
+      if (c) created[key] = c;
+      if (p) pushed[key] = p;
     });
   }
-  return stars;
+  return { stars, created, pushed };
 }
 
 async function main() {
@@ -140,7 +155,7 @@ async function main() {
 
     // Lower-case keys are the snapshot's keys (GitHub names are case-insensitive).
     const slugs = [...new Map([...all].map((s) => [s.toLowerCase(), s])).values()].sort();
-    const stars = await fetchStars(slugs, token);
+    const { stars, created, pushed } = await fetchStars(slugs, token);
     const min = Math.floor(slugs.length / 2);
     // A mostly empty answer means something broke upstream; fail so the last good
     // snapshot stays published instead of replacing it with a hollow one.
@@ -148,8 +163,9 @@ async function main() {
       throw new Error(`only ${Object.keys(stars).length} of ${slugs.length} repositories resolved`);
     }
     mkdirSync('site', { recursive: true });
-    const sorted = Object.fromEntries(Object.entries(stars).sort(([a], [b]) => (a < b ? -1 : 1)));
-    writeFileSync('site/stars.json', JSON.stringify({ generatedAt: new Date().toISOString(), stars: sorted }) + '\n');
+    const byKey = (m) => Object.fromEntries(Object.entries(m).sort(([a], [b]) => (a < b ? -1 : 1)));
+    const sorted = byKey(stars);
+    writeFileSync('site/stars.json', JSON.stringify({ generatedAt: new Date().toISOString(), stars: sorted, created: byKey(created), pushed: byKey(pushed) }) + '\n');
     console.log(`wrote site/stars.json: ${Object.keys(sorted).length} of ${slugs.length} repositories`);
   } finally {
     rmSync(work, { recursive: true, force: true });
